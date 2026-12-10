@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "likegt-hapmatch"
+version = "0.1.0"
+description = "Assign LIKE-GT call haplotype sequences to phased panel haplotype backgrounds"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "numpy",
+    "pysam",
+    "edlib",
+]
+
+[project.optional-dependencies]
+test = ["pytest"]
+
+[project.scripts]
+hapmatch = "hapmatch.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["hapmatch*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
