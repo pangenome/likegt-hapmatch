@@ -5,12 +5,18 @@ simulated call haplotype are reproduced byte for byte. Only `random.Random` (Mer
 is used, whose stream is stable across Python versions, so committed example data can be
 regenerated and compared.
 
-The synthetic panel is deliberately denser and more divergent than real human data (a panel
-variant every ~8 bp, 10% of them heterozygous per individual) so that the 2 kb test flanks carry
-well over the default `--min-markers` of informative sites and so that a call presented against
-the wrong individual is detectably different. Real panels have roughly one informative site per
-kb per individual, which is why the CLI default `--margin` is 20 kb.
-It contains SNPs only: without length-changing panel variants, consensus coordinates and
+Panel density and genotype rates are parameters, because they decide what a test can prove:
+
+* `REALISTIC_PANEL_ARGS` — a panel variant every ~400 bp with 60% of them heterozygous per
+  individual, i.e. ~1.5 informative sites per kb and ~0.1% sequence divergence between
+  individuals. That is the 1000G/HPRC regime: a 20 kb flank carries ~30 informative sites. All
+  accuracy claims are measured with these parameters.
+* `DENSE_PANEL_ARGS` — a panel variant every ~8 bp with 10% heterozygous and 35% homozygous-alt,
+  i.e. ~12 informative sites per kb and ~4% divergence between individuals. Unrealistic on both
+  counts; used only for fast plumbing tests and to make a wrong-individual call decidable at all.
+  Accuracy on it is not evidence about real data.
+
+The panel contains SNPs only: without length-changing panel variants, consensus coordinates and
 reference coordinates coincide, which lets the SV be injected at an exact reference offset.
 """
 
@@ -25,12 +31,8 @@ from hapmatch.consensus import PanelConsensus
 from hapmatch.geometry import Window
 from hapmatch.panel import Panel
 
-# Synthetic rates. 10% heterozygous sites per individual give small flanks enough informative
-# sites; 35% homozygous-alt sites give ~4% sequence divergence between panel individuals, so a
-# call presented against the wrong individual is unmistakably rejected (real human individuals
-# differ by ~0.1%, which no single-locus flank comparison can resolve -- see README limits).
-DEFAULT_HET_RATE = 0.10
-DEFAULT_HOM_ALT_RATE = 0.35
+REALISTIC_PANEL_ARGS = {"spacing": (350, 450), "het_rate": 0.6, "hom_alt_rate": 0.05}
+DENSE_PANEL_ARGS = {"spacing": (6, 10), "het_rate": 0.10, "hom_alt_rate": 0.35}
 FASTA_WIDTH = 60
 SUPPORTED = "ACGT"
 
@@ -71,10 +73,10 @@ def build_synthetic_panel(
     chrom: str = "syn",
     length: int = 60000,
     samples: tuple[str, ...] = ("S1", "S2", "S3", "S4"),
-    het_rate: float = DEFAULT_HET_RATE,
-    hom_alt_rate: float = DEFAULT_HOM_ALT_RATE,
+    het_rate: float = REALISTIC_PANEL_ARGS["het_rate"],
+    hom_alt_rate: float = REALISTIC_PANEL_ARGS["hom_alt_rate"],
     seed: int = 20240501,
-    spacing: tuple[int, int] = (6, 10),
+    spacing: tuple[int, int] = REALISTIC_PANEL_ARGS["spacing"],
 ) -> SyntheticPanel:
     """Write `ref.fa` (+`.fai`) and `panel.vcf.gz` (+`.tbi`) into `directory`."""
     directory = Path(directory)
@@ -200,8 +202,8 @@ class CallSimulator:
                     f"region length {region.length}; the synthetic panel must keep SNPs only"
                 )
 
-        sv_haplotype_sequence = _apply_sv(haplotypes[sv_on_haplotype], sv, region, sv_size, sv_kind, rng)
-        sv_haplotype_sequence = _apply_error(sv_haplotype_sequence, error_rate, rng)
+        sv_haplotype_sequence = inject_sv(haplotypes[sv_on_haplotype], sv, region, sv_size, sv_kind, rng)
+        sv_haplotype_sequence = mutate_substitutions(sv_haplotype_sequence, error_rate, rng)
         other_haplotype = 2 if sv_on_haplotype == 1 else 1
         other_sequence = haplotypes[other_haplotype]
 
@@ -272,7 +274,7 @@ def write_fasta(path: Path, header: str, sequence: str) -> Path:
     return path
 
 
-def _apply_sv(
+def inject_sv(
     sequence: str, sv: Window, region: Window, sv_size: int, sv_kind: str, rng: random.Random
 ) -> str:
     """Inject a deletion or an insertion of `sv_size` bp inside the SV interval."""
@@ -287,8 +289,12 @@ def _apply_sv(
     raise ValueError(f"unsupported sv_kind {sv_kind!r} (use 'deletion' or 'insertion')")
 
 
-def _apply_error(sequence: str, rate: float, rng: random.Random) -> str:
-    """Substitution-only sequencing error at the given per-base rate."""
+def mutate_substitutions(sequence: str, rate: float, rng: random.Random) -> str:
+    """Replace each base with a different base with probability `rate`.
+
+    Used both as the simulated sequencing-error model and to build a distant lineage whose
+    haplotypes are unrelated to any panel individual.
+    """
     if rate <= 0.0:
         return sequence
     log_complement = math.log(1.0 - rate)
