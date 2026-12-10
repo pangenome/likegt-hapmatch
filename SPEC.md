@@ -33,7 +33,9 @@ statistics. Consumers of this tool do the genealogy.
 
 --panel    phased VCF (.vcf.gz) of the reference panel, sample IDs matching `sample`
 --ref      reference FASTA (.fa, indexed) for the chrom
---sv-bed   BED (chrom start end [name]) of loci to mask; if absent, mask start..end from --calls
+--sv-bed   BED (chrom start end [name]) of loci to mask; if absent, mask start..end from --calls.
+           A masked interval must lie inside start-margin..end+margin; reaching outside it is
+           an error, because the call haplotype is framed by --margin.
 --margin   flanking bp to extract beyond the locus (default 20000)
 --identity float in [0,1]; minimum identity to accept a match (default 0.98)
 --margin-min float; required margin between best and second-best assignment (default 0.002)
@@ -50,9 +52,16 @@ For each (locus, sample):
 2. **Build two panel haplotype sequences** for that sample with `bcftools consensus`
    (haplotype 1 and haplotype 2). If the sample is absent from the panel, emit
    `OUT_OF_PANEL` and continue.
-3. **Split** the region into three parts: LEFT flank, SV interval (masked), RIGHT flank.
-   Flank boundaries are widened/shrunk so each flank contains at least `--min-markers`
-   informative panel sites; if that is impossible, emit `LOW_MARKERS`.
+3. **Split** the region into three parts: LEFT flank, SV interval (masked), RIGHT flank. The
+   flanks are exactly the two ends of the extracted region, `[start - margin, sv_start)` and
+   `[sv_end, end + margin)`. Each flank must contain at least `--min-markers` informative panel
+   sites (sites where the sample's two panel haplotypes differ); if either flank falls short,
+   emit `LOW_MARKERS`.
+   Flanks are **not** widened or shrunk. The caller framed the call haplotype at
+   `start - margin .. end + margin`, so extending a flank silently reinterprets which bases of
+   the call sequence belong to it: measured on synthetic data, widening turned correctly
+   simulated calls into identity ~0.74 and `NO_MATCH`. A marker-poor locus is therefore a loud
+   `LOW_MARKERS`, and the remedy is to re-run the caller with a larger `--margin`.
 4. **Score** the 2×2 assignment. For each of the two possible assignments
    (call1→panel1, call2→panel2) and (call1→panel2, call2→panel1) compute
    `score = id_left + id_right` where `id_*` is identity over that flank (section 5),
@@ -101,6 +110,10 @@ counts.
    individual. The tool must recover the correct assignment at rank 1. Report accuracy over
    ≥100 simulated calls, at error rates 0%, 0.1%, 1%, and SV sizes 100 bp, 1 kb, 10 kb.
    **Gate: ≥95% correct at 1% error with a 10 kb SV.**
+   The synthetic panel must be in the regime of real panels (roughly one panel variant per
+   500 bp, 1–1.5 informative sites per kb per individual), so the flanks used by the test
+   carry the ~20–40 informative sites a real 20 kb flank carries. A denser panel may be kept
+   for fast plumbing tests but must not be presented as accuracy evidence.
 2. **Flank-masking necessity.** Show that scoring *with* the SV interval included degrades
    accuracy relative to masking, at 10 kb SV size. This documents why section 5 exists.
 3. **Determinism.** Two runs on the same input produce byte-identical output.
@@ -108,6 +121,11 @@ counts.
    individual B) the tool must return `NO_MATCH` or `AMBIGUOUS`, never `ASSIGNED`.
 5. **Real-data smoke.** Runs end-to-end on ≥3 real loci with the HPRC panel VCF without
    crashing, and the fraction of `ASSIGNED` is reported (not asserted).
+6. **Marker budget (the number that decides usefulness).** Report accuracy and the fraction of
+   calls returned `ASSIGNED` as a function of the number of informative sites per flank, over
+   roughly {5, 10, 20, 40, 80, 160} markers, at 0.1% and 1% sequencing error with a 10 kb SV,
+   holding flank length and SV size constant. State the smallest marker count at which accuracy
+   reaches ≥95%, and publish the curve as a committed CSV plus a table in the README.
 
 ## 8. Non-goals / known limits to state in the README
 
@@ -119,6 +137,13 @@ counts.
   true ancestor (extinct lineages).
 - Masking assumes the SV interval is delineated by the caller's start/end; imprecise
   breakpoints leak into flanks. Report, do not silently absorb.
+- The assignment needs a marker budget: below roughly 20 informative panel sites per flank the
+  score margin is of the same size as the noise, so calls come back `AMBIGUOUS` (or
+  `LOW_MARKERS` under the default `--min-markers`). At 1000G density that is ~20 kb of flank on
+  each side. Sequencing error up to 1% is not the limiting factor; marker count is.
+- Panel individuals that are as similar as real humans are (~0.1% divergence) cannot be told
+  apart by flank identity, so a mislabelled sample is refused only when identity is below
+  `--identity`. Correct sample labelling is a precondition, not something this tool verifies.
 
 ## 9. Repository requirements
 
