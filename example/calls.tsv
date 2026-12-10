@@ -1,0 +1,4 @@
+locus	chrom	start	end	sample	hap1_fasta	hap2_fasta	sv_hap
+demo_locus1	demo1	35001	47000	HG00438	calls/demo_locus1.hap1.fa	calls/demo_locus1.hap2.fa	1
+demo_locus2	demo1	35001	47000	HG00621	calls/demo_locus2.hap1.fa	calls/demo_locus2.hap2.fa	1
+demo_locus3	demo1	35001	47000	HG99999	calls/demo_locus3.hap1.fa	calls/demo_locus3.hap2.fa	1
