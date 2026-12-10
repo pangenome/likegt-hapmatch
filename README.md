@@ -178,6 +178,11 @@ on synthetic data generated in the test session:
 * **Failure honesty** (`tests/test_failure_honesty.py`): calls from individual A labelled as
   individual B return `NO_MATCH` (never `ASSIGNED`); unrelated random sequences return `NO_MATCH`.
 
+SPEC section 7.5 (real-data smoke on >= 3 loci with the HPRC panel VCF) is **not** part of the
+suite: it needs a phased HPRC panel VCF next to a matching reference, which the tests cannot ship.
+No code change is needed for it — point `--panel` and `--ref` at the panel and run, then look at
+`counts_by_status` in the summary.
+
 ```sh
 .venv/bin/python -m pytest -q          # whole suite
 .venv/bin/python -m pytest -q -s tests/test_recovery.py   # print the accuracy table
