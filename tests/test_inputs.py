@@ -31,6 +31,16 @@ def test_read_calls_parses_rows_and_resolves_relative_paths(tmp_path: Path) -> N
     assert calls[1].sv_hap is None
 
 
+def test_read_calls_rejects_a_missing_manifest(tmp_path: Path) -> None:
+    with pytest.raises(InputError, match="does not exist"):
+        read_calls(tmp_path / "absent.tsv")
+
+
+def test_sv_intervals_reject_a_missing_bed(tmp_path: Path) -> None:
+    with pytest.raises(InputError, match="does not exist"):
+        SvIntervals.from_bed(tmp_path / "absent.bed")
+
+
 def test_read_calls_rejects_a_missing_column(tmp_path: Path) -> None:
     manifest = _write(tmp_path / "calls.tsv", "locus\tchrom\tstart\tend\nL1\tchr1\t101\t200\n")
     with pytest.raises(InputError, match="missing required column"):

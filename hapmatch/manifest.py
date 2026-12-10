@@ -40,6 +40,8 @@ class Call:
 def read_calls(path: Path) -> list[Call]:
     """Read and validate a call manifest."""
     path = Path(path)
+    if not path.exists():
+        raise InputError(f"{path}: calls manifest does not exist")
     base = path.parent
     with path.open("r", newline="") as handle:
         reader = csv.DictReader(handle, delimiter="\t")

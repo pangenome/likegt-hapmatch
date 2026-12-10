@@ -278,9 +278,12 @@ class SvIntervals:
     @classmethod
     def from_bed(cls, path: Path) -> "SvIntervals":
         """Read a BED (0-based half-open; name column optional) of intervals to mask."""
+        path = Path(path)
+        if not path.exists():
+            raise InputError(f"{path}: --sv-bed file does not exist")
         by_locus: dict[str, tuple[str, Window]] = {}
         ordered: dict[str, tuple[str, Window]] = {}
-        with Path(path).open("r") as handle:
+        with path.open("r") as handle:
             for line_no, line in enumerate(handle, start=1):
                 line = line.strip()
                 if not line or line.startswith(("#", "track", "browser")):
