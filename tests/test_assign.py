@@ -82,7 +82,7 @@ def test_assign_is_ambiguous_when_the_flanks_disagree() -> None:
 
 def test_assign_reports_no_match_when_nothing_is_similar() -> None:
     left, right, panel_left, panel_right = _flanks("AAAA", "TTTT", "GGGG", "CCCC")
-    result = assign(left, right, panel_left, panel_right, THRESHOLDS, require_flank_agreement=False)
+    result = assign(left, right, panel_left, panel_right, THRESHOLDS)
     assert result.status == NO_MATCH
     assert "identity_below_min" in result.note
 

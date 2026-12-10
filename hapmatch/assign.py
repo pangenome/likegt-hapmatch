@@ -58,15 +58,13 @@ def assign(
     panel_left: dict[int, str],
     panel_right: dict[int, str],
     thresholds: Thresholds,
-    *,
-    require_flank_agreement: bool = True,
 ) -> Assignment:
     """Score both assignments of two call haplotypes to two panel haplotypes and decide.
 
     `call_left[i]` / `call_right[i]` are the left- and right-flank sequences of call haplotype
-    `i`; `panel_left[h]` / `panel_right[h]` are those flanks for panel haplotype `h`.
-    `require_flank_agreement=False` is the diagnostic mode that scores one block (used to
-    demonstrate why the SV interval must be masked), where a single score has no flank split.
+    `i`; `panel_left[h]` / `panel_right[h]` are those flanks for panel haplotype `h`. The
+    unmasked-diagnostic mode (pipeline `include_sv_in_score`) passes the whole region as both
+    flanks, so both flank identites are the whole-block identity.
     """
     identity: dict[tuple[int, int], tuple[float, float]] = {}
     for call_index in (0, 1):
@@ -98,11 +96,9 @@ def assign(
     id_right_best = right_best / 2.0
     id_total_best = (id_left_best + id_right_best) / 2.0
 
-    flank_agree = True
-    if require_flank_agreement:
-        left_preference = _preference(left_12, left_21)
-        right_preference = _preference(right_12, right_21)
-        flank_agree = left_preference == right_preference == best
+    left_preference = _preference(left_12, left_21)
+    right_preference = _preference(right_12, right_21)
+    flank_agree = left_preference == right_preference == best
 
     reasons: list[str] = []
     if id_total_best < thresholds.identity:

@@ -197,21 +197,18 @@ def _score_masked_sv_interval(
     call_sequences: tuple[str, str],
     thresholds: Thresholds,
 ) -> Assignment:
-    """Diagnostic mode: score the whole region, SV interval included, as a single block."""
+    """Diagnostic mode: score the whole region, SV interval included, as a single block.
+
+    The block is passed as both flanks, so the reported flank identities and `id_total_best` are
+    the whole-block identities. Only tests use this; the CLI never scores the SV interval.
+    """
     whole_panel = {}
     for haplotype in (1, 2):
         whole_panel[haplotype] = "".join(
             consensus.haplotype(call.chrom, window, call.sample, haplotype)
             for window in (geometry.left, geometry.sv, geometry.right)
         )
-    return assign(
-        call_sequences,
-        ("", ""),
-        whole_panel,
-        {1: "", 2: ""},
-        thresholds,
-        require_flank_agreement=False,
-    )
+    return assign(call_sequences, call_sequences, whole_panel, whole_panel, thresholds)
 
 
 def _row(
