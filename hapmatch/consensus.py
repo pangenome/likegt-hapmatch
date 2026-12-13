@@ -74,7 +74,9 @@ class PanelConsensus:
     def _run(self, chrom: str, window: Window, sample: str, haplotype: int) -> str:
         if window.length <= 0:
             return ""
-        region_fasta = _single_record_fasta(chrom, window, self._panel.reference_sequence(chrom, window))
+        region_fasta = _single_record_fasta(
+            chrom, window, self._panel.reference.sequence(chrom, window)
+        )
         command = [
             self._bcftools,
             "consensus",

@@ -18,7 +18,18 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument("--calls", required=True, type=Path, help="TSV manifest, one row per (locus, sample)")
-    parser.add_argument("--panel", required=True, type=Path, help="phased panel VCF (.vcf.gz, indexed)")
+    panel_group = parser.add_mutually_exclusive_group(required=True)
+    panel_group.add_argument(
+        "--panel",
+        type=Path,
+        help="phased panel VCF (.vcf.gz, indexed); builds panel haplotypes with bcftools consensus",
+    )
+    panel_group.add_argument(
+        "--panel-fasta",
+        type=Path,
+        dest="panel_fasta",
+        help="TSV 'sample hap fasta' of panel haplotype sequences over the locus region; no VCF needed",
+    )
     parser.add_argument("--ref", required=True, type=Path, dest="reference", help="reference FASTA (indexed)")
     parser.add_argument("--out", required=True, type=Path, help="output prefix; writes <out>.tsv and <out>.summary.json")
     parser.add_argument("--sv-bed", type=Path, default=None, help="BED of intervals to mask (default: start..end from --calls)")
@@ -46,6 +57,7 @@ def main(argv: list[str] | None = None) -> int:
     config = RunConfig(
         calls=args.calls,
         panel=args.panel,
+        panel_fasta=args.panel_fasta,
         reference=args.reference,
         out=args.out,
         sv_bed=args.sv_bed,

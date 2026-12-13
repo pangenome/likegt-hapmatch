@@ -30,6 +30,7 @@ import pysam
 from hapmatch.consensus import PanelConsensus
 from hapmatch.geometry import Window
 from hapmatch.panel import Panel
+from hapmatch.reference import Reference
 
 REALISTIC_PANEL_ARGS = {"spacing": (350, 450), "het_rate": 0.6, "hom_alt_rate": 0.05}
 DENSE_PANEL_ARGS = {"spacing": (6, 10), "het_rate": 0.10, "hom_alt_rate": 0.35}
@@ -151,7 +152,8 @@ class CallSimulator:
         self.out_dir = Path(out_dir)
         self.margin = margin
         self.out_dir.mkdir(parents=True, exist_ok=True)
-        self._panel = Panel(panel.vcf, panel.reference)
+        self._reference = Reference(panel.reference)
+        self._panel = Panel(panel.vcf, self._reference)
         self._consensus = PanelConsensus(self._panel)
 
     def set_output_directory(self, path: Path) -> None:
@@ -161,6 +163,7 @@ class CallSimulator:
 
     def close(self) -> None:
         self._panel.close()
+        self._reference.close()
 
     def __enter__(self) -> "CallSimulator":
         return self
@@ -305,3 +308,36 @@ def mutate_substitutions(sequence: str, rate: float, rng: random.Random) -> str:
         if position >= len(bases):
             return "".join(bases)
         bases[position] = rng.choice([base for base in SUPPORTED if base != bases[position]])
+
+
+PANEL_FASTA_COLUMNS = ("sample", "hap", "fasta")
+
+
+def write_panel_fasta_tsv(
+    path: Path, panel: SyntheticPanel, region: Window, samples: tuple[str, ...] | None = None
+) -> Path:
+    """Write the panel haplotype FASTAs over `region` plus the `--panel-fasta` TSV naming them.
+
+    This is the panel-fasta input contract (SPEC section 3) built from a VCF panel: one FASTA per
+    (sample, haplotype) holding that haplotype's sequence over the locus region, framed like the
+    call haplotype. It exists so the two panel modes can be fed equivalent inputs and compared.
+    """
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with Reference(panel.reference) as reference, Panel(panel.vcf, reference) as vcf_panel:
+        consensus = PanelConsensus(vcf_panel)
+        rows = []
+        for sample in samples if samples is not None else panel.samples:
+            for haplotype in (1, 2):
+                sequence = consensus.haplotype(panel.chrom, region, sample, haplotype)
+                fasta = write_fasta(
+                    path.parent / "panel_fasta" / f"{sample}.hap{haplotype}.fa",
+                    f"{sample} haplotype {haplotype} {panel.chrom}:{region.start + 1}-{region.end}",
+                    sequence,
+                )
+                rows.append((sample, haplotype, _relative(fasta, path.parent)))
+    with path.open("w") as handle:
+        handle.write("\t".join(PANEL_FASTA_COLUMNS) + "\n")
+        for sample, haplotype, fasta in rows:
+            handle.write(f"{sample}\t{haplotype}\t{fasta}\n")
+    return path

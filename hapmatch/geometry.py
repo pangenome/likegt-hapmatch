@@ -66,26 +66,33 @@ class GeometryResult:
     n_markers_right: int
 
 
-def build_geometry(
-    *,
-    start: int,
-    end: int,
-    sv: Window,
-    contig_length: int,
-    margin: int,
-    min_markers: int,
-    scan: "callable[[Window], MarkerScan]",
-) -> GeometryResult:
-    """Split [start-margin, end+margin] into left flank / SV interval / right flank.
+def locus_region(
+    *, start: int, end: int, sv: Window, contig_length: int, margin: int
+) -> Window:
+    """The extracted region `[start - margin, end + margin]`, widened to hold `sv`.
 
-    `start` and `end` are 1-based inclusive; `sv` is the 0-based half-open interval to mask.
-    Returns `geometry=None` (with the marker counts) when either flank holds fewer than
-    `min_markers` informative sites.
+    `start`/`end` are 1-based inclusive; the region is clamped to `[0, contig_length]`, which is
+    the only reason the geometry needs the reference at all.
     """
-    region = Window(
+    return Window(
         max(0, min(start - 1 - margin, sv.start)),
         min(contig_length, max(end + margin, sv.end)),
     )
+
+
+def build_geometry(
+    *,
+    region: Window,
+    sv: Window,
+    min_markers: int,
+    scan: "callable[[Window], MarkerScan]",
+) -> GeometryResult:
+    """Split `region` into left flank / SV interval / right flank.
+
+    `sv` is the 0-based half-open interval to mask (see `locus_region` for the region itself).
+    Returns `geometry=None` (with the marker counts) when either flank holds fewer than
+    `min_markers` informative sites.
+    """
     left = Window(region.start, max(region.start, sv.start))
     right = Window(min(region.end, sv.end), region.end)
     n_left = scan(left).n_informative

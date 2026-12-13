@@ -10,7 +10,7 @@ from hapmatch.assign import (
     Thresholds,
     assign,
 )
-from hapmatch.identity import edit_identity
+from hapmatch.identity import count_variant_columns, edit_identity
 
 THRESHOLDS = Thresholds(identity=0.98, margin_min=0.002)
 
@@ -30,6 +30,29 @@ def test_identity_handles_indels_by_edit_distance() -> None:
 def test_identity_of_empty_sequences() -> None:
     assert edit_identity("", "") == 1.0
     assert edit_identity("", "ACGT") == 0.0
+
+
+def test_count_variant_columns_counts_substitutions() -> None:
+    assert count_variant_columns("ACGTACGT", "ACGTACGT") == 0
+    assert count_variant_columns("ACGTACGT", "ACGTACGA") == 1
+    assert count_variant_columns("ACGT", "AAAA") == 3
+
+
+def test_count_variant_columns_counts_an_indel_run_as_one_site() -> None:
+    # One indel is one panel variant, whether it is 1 bp or 3 bp long.
+    assert count_variant_columns("ACGTACGT", "ACGACGT") == 1
+    assert count_variant_columns("ACGTACGT", "ACGTACGTTT") == 1
+    assert count_variant_columns("ACGTACGT", "ACGTACG") == 1
+
+
+def test_count_variant_columns_separates_two_indels() -> None:
+    # One inserted base at one end of the alignment, one deleted base at the other.
+    assert count_variant_columns("ACGTACGT", "ACGACGTT") == 2
+
+
+def test_count_variant_columns_of_an_empty_sequence_is_zero() -> None:
+    assert count_variant_columns("", "ACGT") == 0
+    assert count_variant_columns("", "") == 0
 
 
 def _flanks(first: str, second: str, panel_first: str, panel_second: str):

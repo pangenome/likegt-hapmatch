@@ -1,9 +1,13 @@
 """Batch pipeline: manifest in, assignment rows out.
 
-Per (locus, sample) row (SPEC section 4): extract the region, build both panel haplotypes with
-`bcftools consensus`, split into left flank / masked SV interval / right flank, score both
-assignments, decide, emit one row. Failures are values (OUT_OF_PANEL, LOW_MARKERS, NO_MATCH,
-AMBIGUOUS), not exceptions.
+Per (locus, sample) row (SPEC section 4): extract the region, build both panel haplotypes (from
+the phased VCF via `bcftools consensus`, or straight from `--panel-fasta`), split into left
+flank / masked SV interval / right flank, score both assignments, decide, emit one row. Failures
+are values (OUT_OF_PANEL, LOW_MARKERS, NO_MATCH, AMBIGUOUS), not exceptions.
+
+The geometry, scoring, decision and output are the same code for both panel modes; only how the
+two panel haplotype sequences and their informative sites are obtained differs
+(`hapmatch.haplotypes`).
 """
 
 from dataclasses import dataclass
@@ -16,23 +20,28 @@ from hapmatch.assign import (
     Thresholds,
     assign,
 )
-from hapmatch.consensus import PanelConsensus, require_bcftools
 from hapmatch.errors import InputError
-from hapmatch.geometry import Window, build_geometry
+from hapmatch.geometry import LocusGeometry, Window, build_geometry, locus_region
+from hapmatch.haplotypes import HAPLOTYPES, PanelHaplotypes, PanelSource, open_panel_source
 from hapmatch.manifest import Call, read_calls, read_single_sequence
-from hapmatch.panel import Panel
+from hapmatch.reference import Reference
 
 NOT_AVAILABLE = "NA"
 
 
 @dataclass(frozen=True)
 class RunConfig:
-    """All inputs and thresholds of one hapmatch run."""
+    """All inputs and thresholds of one hapmatch run.
+
+    Exactly one of `panel` (phased panel VCF) and `panel_fasta` (TSV of panel haplotype FASTAs)
+    must be given; `run` refuses anything else (SPEC section 3).
+    """
 
     calls: Path
-    panel: Path
     reference: Path
     out: Path
+    panel: Path | None = None
+    panel_fasta: Path | None = None
     sv_bed: Path | None = None
     margin: int = 20000
     identity: float = 0.98
@@ -70,14 +79,14 @@ def run(config: RunConfig) -> list[ResultRow]:
 
     calls = read_calls(config.calls)
     sv_intervals = SvIntervals.from_bed(config.sv_bed) if config.sv_bed else SvIntervals.empty()
-    bcftools = require_bcftools()
     thresholds = Thresholds(identity=config.identity, margin_min=config.margin_min)
 
     rows: list[ResultRow] = []
-    with Panel(config.panel, config.reference) as panel:
-        consensus = PanelConsensus(panel, bcftools)
+    with Reference(config.reference) as reference, open_panel_source(
+        config.panel, config.panel_fasta, reference
+    ) as source:
         for call in calls:
-            rows.append(_process(call, panel, consensus, sv_intervals, config, thresholds))
+            rows.append(_process(call, source, reference, sv_intervals, config, thresholds))
 
     write_tsv(config.out, rows)
     write_summary(config.out, rows, config)
@@ -86,17 +95,17 @@ def run(config: RunConfig) -> list[ResultRow]:
 
 def _process(
     call: Call,
-    panel: Panel,
-    consensus: PanelConsensus,
+    source: PanelSource,
+    reference: Reference,
     sv_intervals: "SvIntervals",
     config: RunConfig,
     thresholds: Thresholds,
 ) -> ResultRow:
-    if not panel.has_sample(call.sample):
+    if not source.has_sample(call.sample):
         return _row(call, OUT_OF_PANEL, assignment=None, note="out_of_panel")
 
     sv = sv_intervals.locate(call)
-    contig_length = panel.contig_length(call.chrom)
+    contig_length = reference.contig_length(call.chrom)
     if sv.start < call.start - 1 - config.margin or sv.end > call.end + config.margin:
         raise InputError(
             f"{call.locus}/{call.sample}: masked interval {call.chrom}:{sv.start}-{sv.end} (0-based) "
@@ -104,8 +113,17 @@ def _process(
             "the call haplotype is framed by --margin, so a mask outside it cannot be scored"
         )
 
+    region = locus_region(
+        start=call.start,
+        end=call.end,
+        sv=sv,
+        contig_length=contig_length,
+        margin=config.margin,
+    )
+    haplotypes = source.locus(call.chrom, region, call.sample)
+
     def scan(window: Window):
-        result = panel.scan_markers(call.chrom, window, call.sample)
+        result = haplotypes.scan(window)
         if result.n_unphased_het > 0:
             raise InputError(
                 f"{call.locus}/{call.sample}: {result.n_unphased_het} unphased heterozygous panel "
@@ -115,11 +133,8 @@ def _process(
         return result
 
     geometry_result = build_geometry(
-        start=call.start,
-        end=call.end,
+        region=region,
         sv=sv,
-        contig_length=contig_length,
-        margin=config.margin,
         min_markers=config.min_markers,
         scan=scan,
     )
@@ -148,13 +163,9 @@ def _process(
             )
 
     if config.include_sv_in_score:
-        assignment = _score_masked_sv_interval(
-            call, panel, consensus, geometry, call_sequences, thresholds
-        )
+        assignment = _score_masked_sv_interval(haplotypes, geometry, call_sequences, thresholds)
     else:
-        assignment = _score_flanks(
-            call, panel, consensus, geometry, call_sequences, thresholds
-        )
+        assignment = _score_flanks(haplotypes, geometry, call_sequences, thresholds)
 
     return _row(
         call,
@@ -166,10 +177,8 @@ def _process(
 
 
 def _score_flanks(
-    call: Call,
-    panel: Panel,
-    consensus: PanelConsensus,
-    geometry,
+    haplotypes: PanelHaplotypes,
+    geometry: LocusGeometry,
     call_sequences: tuple[str, str],
     thresholds: Thresholds,
 ) -> Assignment:
@@ -178,22 +187,18 @@ def _score_flanks(
     right_length = geometry.right_length
     call_left = tuple(sequence[:left_length] for sequence in call_sequences)
     call_right = tuple(sequence[len(sequence) - right_length :] for sequence in call_sequences)
-    panel_left = {
-        haplotype: consensus.haplotype(call.chrom, geometry.left, call.sample, haplotype)
-        for haplotype in (1, 2)
-    }
-    panel_right = {
-        haplotype: consensus.haplotype(call.chrom, geometry.right, call.sample, haplotype)
-        for haplotype in (1, 2)
-    }
-    return assign(call_left, call_right, panel_left, panel_right, thresholds)
+    return assign(
+        call_left,
+        call_right,
+        haplotypes.sequences(geometry.left),
+        haplotypes.sequences(geometry.right),
+        thresholds,
+    )
 
 
 def _score_masked_sv_interval(
-    call: Call,
-    panel: Panel,
-    consensus: PanelConsensus,
-    geometry,
+    haplotypes: PanelHaplotypes,
+    geometry: LocusGeometry,
     call_sequences: tuple[str, str],
     thresholds: Thresholds,
 ) -> Assignment:
@@ -202,13 +207,14 @@ def _score_masked_sv_interval(
     The block is passed as both flanks, so the reported flank identities and `id_total_best` are
     the whole-block identities. Only tests use this; the CLI never scores the SV interval.
     """
-    whole_panel = {}
-    for haplotype in (1, 2):
-        whole_panel[haplotype] = "".join(
-            consensus.haplotype(call.chrom, window, call.sample, haplotype)
+    whole_region = {
+        haplotype: "".join(
+            haplotypes.sequences(window)[haplotype]
             for window in (geometry.left, geometry.sv, geometry.right)
         )
-    return assign(call_sequences, call_sequences, whole_panel, whole_panel, thresholds)
+        for haplotype in HAPLOTYPES
+    }
+    return assign(call_sequences, call_sequences, whole_region, whole_region, thresholds)
 
 
 def _row(

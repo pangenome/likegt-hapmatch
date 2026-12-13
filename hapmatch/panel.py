@@ -1,4 +1,8 @@
-"""Read-only access to the phased panel VCF and the reference FASTA."""
+"""Read-only access to the phased panel VCF (panel input mode 1, SPEC section 3).
+
+The VCF provides only the *informative-site counts* and the phase check; the panel haplotype
+sequences themselves are built by `hapmatch.consensus` from the same VCF.
+"""
 
 from pathlib import Path
 
@@ -6,14 +10,15 @@ import pysam
 
 from hapmatch.errors import InputError
 from hapmatch.geometry import MarkerScan, Window
+from hapmatch.reference import Reference
 
 
 class Panel:
-    """Reference FASTA plus phased panel VCF, opened once per run."""
+    """Phased panel VCF opened once per run, on top of a caller-owned `Reference`."""
 
-    def __init__(self, panel_vcf: Path, reference: Path) -> None:
+    def __init__(self, panel_vcf: Path, reference: Reference) -> None:
         self.panel_vcf = Path(panel_vcf)
-        self.reference_path = Path(reference)
+        self.reference = reference
         if not self.panel_vcf.exists():
             raise InputError(f"{self.panel_vcf}: panel VCF does not exist")
         if not any(Path(f"{self.panel_vcf}{suffix}").exists() for suffix in (".tbi", ".csi")):
@@ -21,23 +26,11 @@ class Panel:
                 f"{self.panel_vcf}: panel VCF is not indexed; run "
                 f"'bcftools index -t {self.panel_vcf}' first"
             )
-        if not self.reference_path.exists():
-            raise InputError(f"{self.reference_path}: reference FASTA does not exist")
         self._vcf = pysam.VariantFile(str(self.panel_vcf))
-        if not Path(f"{self.reference_path}.fai").exists():
-            try:
-                pysam.faidx(str(self.reference_path))
-            except (OSError, pysam.SamtoolsError) as exc:
-                raise InputError(
-                    f"{self.reference_path}: cannot index reference FASTA ({exc}); "
-                    f"run 'samtools faidx {self.reference_path}' first"
-                ) from None
-        self._fasta = pysam.FastaFile(str(self.reference_path))
         self.samples = tuple(self._vcf.header.samples)
 
     def close(self) -> None:
         self._vcf.close()
-        self._fasta.close()
 
     def __enter__(self) -> "Panel":
         return self
@@ -47,19 +40,6 @@ class Panel:
 
     def has_sample(self, sample: str) -> bool:
         return sample in self.samples
-
-    def contig_length(self, chrom: str) -> int:
-        try:
-            return self._fasta.get_reference_length(chrom)
-        except (KeyError, ValueError):
-            raise InputError(f"{self.reference_path}: contig {chrom!r} is not in the reference FASTA") from None
-
-    def reference_sequence(self, chrom: str, window: Window) -> str:
-        """Reference bases of `window`, upper-cased."""
-        try:
-            return self._fasta.fetch(chrom, window.start, window.end).upper()
-        except (KeyError, ValueError):
-            raise InputError(f"{self.reference_path}: cannot fetch {chrom}:{window.start + 1}-{window.end}") from None
 
     def scan_markers(self, chrom: str, window: Window, sample: str) -> MarkerScan:
         """Count informative panel sites and unphased hets of `sample` in `window`.

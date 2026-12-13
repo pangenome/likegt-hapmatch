@@ -32,6 +32,8 @@ COLUMNS = (
 
 SUMMARY_SUFFIX = ".summary.json"
 TSV_SUFFIX = ".tsv"
+VCF_MODE = "panel"
+PANEL_FASTA_MODE = "panel-fasta"
 
 
 def write_tsv(out: Path, rows: list[ResultRow]) -> Path:
@@ -59,6 +61,7 @@ def write_summary(out: Path, rows: list[ResultRow], config: RunConfig) -> Path:
             "margin_min": config.margin_min,
             "min_markers": config.min_markers,
             "metric": "edit-distance",
+            "panel_mode": PANEL_FASTA_MODE if config.panel_fasta is not None else VCF_MODE,
             "score_sv_interval": config.include_sv_in_score,
         },
     }

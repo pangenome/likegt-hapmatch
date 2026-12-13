@@ -16,19 +16,28 @@ python -m venv .venv && . .venv/bin/activate
 pip install -e .
 ```
 
-Requirements: Python >= 3.10, `numpy`, `pysam`, `edlib` (installed by pip), and a **`bcftools`
->= 1.10 executable on `PATH`** — panel haplotype sequences are built with
+Requirements: Python >= 3.10, `numpy`, `pysam`, `edlib` (installed by pip), and — for the VCF panel
+mode only — a **`bcftools` >= 1.10 executable on `PATH`**: panel haplotype sequences are built with
 `bcftools consensus -s SAMPLE -H 1|2`, so a missing or too-old `bcftools` is a hard error with that
-message. `hapmatch` does not decode the VCF itself.
+message. `hapmatch` does not decode the VCF itself. The `--panel-fasta` mode needs no `bcftools`
+and no panel VCF.
 
 ## Usage
 
 ```sh
+# VCF panel mode: phased panel VCF, panel haplotypes via bcftools consensus
 hapmatch \
   --calls  calls.tsv \
   --panel  panel.phased.vcf.gz \
   --ref    ref.fa \
   --out    results            # writes results.tsv and results.summary.json
+
+# panel-fasta mode: one FASTA per panel haplotype, supplied directly (no VCF, no bcftools)
+hapmatch \
+  --calls        calls.tsv \
+  --panel-fasta  panel_fasta.tsv \
+  --ref          ref.fa \
+  --out          results
 
 # equivalent, without installing the console script:
 python -m hapmatch --calls calls.tsv --panel panel.phased.vcf.gz --ref ref.fa --out results
@@ -39,7 +48,8 @@ Options (defaults in brackets):
 | option | meaning |
 | --- | --- |
 | `--calls FILE` | TSV manifest, one row per (locus, sample) — see below |
-| `--panel FILE` | phased panel VCF (bgzipped and tabix/CSI-indexed) |
+| `--panel FILE` | panel input mode 1: phased panel VCF (bgzipped and tabix/CSI-indexed) |
+| `--panel-fasta FILE` | panel input mode 2: TSV `sample hap fasta`, one row per panel haplotype — see below |
 | `--ref FILE` | reference FASTA matching the VCF (indexed; `.fai` is created if missing) |
 | `--out PREFIX` | output prefix; writes `<prefix>.tsv` and `<prefix>.summary.json` |
 | `--sv-bed FILE` | BED (0-based, half-open) of intervals to mask; without it the mask is `start..end` from the manifest |
@@ -47,6 +57,8 @@ Options (defaults in brackets):
 | `--identity FLOAT` | minimum identity to accept a match `[0.98]` |
 | `--margin-min FLOAT` | required score margin between best and second-best assignment `[0.002]` |
 | `--min-markers INT` | informative panel sites required in each flank `[10]` |
+
+`--panel` and `--panel-fasta` are mutually exclusive and exactly one of them is required.
 
 ## Input contract
 
@@ -72,15 +84,54 @@ locus  chrom  start  end  sample  hap1_fasta  hap2_fasta  [sv_hap]
   framing is not interpretable from the sequence alone, so a mask (`--sv-bed` row, or `start..end`)
   that reaches outside `start - margin .. end + margin` is a hard error rather than a silent
   reinterpretation.
-* `--panel` must be **phased**. Unphased heterozygous genotypes in a scored flank are a hard error
-  (bcftools would silently fall back to the reference allele); phase the panel first. Missing
-  genotypes (`./.`) are treated as reference by `bcftools consensus`.
+### Panel input: two modes
+
+Exactly one of `--panel` and `--panel-fasta` is required; they are mutually exclusive. Everything
+after the panel sequences are obtained — geometry, masking, scoring, decisions, statuses, output
+columns — is shared code, so given equivalent inputs the two modes produce identical rows.
+
+**Mode 1 — `--panel`: a phased panel VCF.** The tool builds each panel haplotype with
+`bcftools consensus -s SAMPLE -H 1|2` and counts informative sites as the sample's heterozygous
+panel records. *Use it when* the panel exists as a phased VCF that is dense enough to carry the
+flanks (roughly one variant per kb, ~20 informative sites per 20 kb flank). `--panel` must be
+**phased**: unphased heterozygous genotypes in a scored flank are a hard error (bcftools would
+silently fall back to the reference allele), so phase the panel first. Missing genotypes (`./.`)
+are treated as reference by `bcftools consensus`.
+
+**Mode 2 — `--panel-fasta`: the panel haplotype sequences themselves.** A TSV with a header line
+and one row per panel haplotype:
+
+```
+sample  hap  fasta
+```
+
+* `hap` is `1` or `2` — which of that individual's two panel haplotypes the record is.
+* `fasta` is a FASTA (plain or `.fa.gz`) with **exactly one record**: that haplotype's sequence over
+  the locus region `chrom:(start - margin)..(end + margin)`, in the same coordinate frame as the
+  call haplotype (first `left flank` bases = left flank, last `right flank` bases = right flank).
+  Relative paths are resolved against the TSV's directory.
+* Informative sites are read off the sequences: each substitution column and each indel run counts
+  as one site. On a SNP-only panel that is exactly the heterozygous-record count mode 1 uses, which
+  is why `tests/test_panel_fasta.py` can demand byte-identical output from equivalent inputs.
+* *Use it when* the panel sequences come from somewhere other than a phased VCF — assemblies,
+  pangenome graph paths (`vg paths -F`), an imputation pipeline — or when no phased variant set is
+  dense enough for mode 1. It needs neither a panel VCF nor `bcftools`, and it is phase-agnostic
+  because the phase is baked into the sequences.
+* The price of supplying sequences directly: the tool can check that a record spans the two flanks,
+  but it cannot verify that it starts at `start - margin`. Framing is the caller's responsibility.
+* The TSV has **no locus column**, so it describes one locus region. A manifest whose rows frame two
+  different regions is refused (`one locus region`) instead of being scored against the wrong
+  framing — run one locus per invocation in this mode.
+
+`--ref` is still required in both modes: it fixes the contig length that bounds the extracted
+region (and, in mode 1, the bases `bcftools consensus` starts from).
 
 ## What it does
 
 1. Fetch `[start - margin, end + margin]` from the reference.
-2. Build the sample's two panel haplotype sequences with `bcftools consensus -s SAMPLE -H 1|2` for
-   the left flank and for the right flank. A sample absent from the panel is `OUT_OF_PANEL`.
+2. Obtain the sample's two panel haplotype sequences over the left flank and over the right flank —
+   with `bcftools consensus -s SAMPLE -H 1|2` under `--panel`, or read from the panel FASTAs under
+   `--panel-fasta`. A sample absent from the panel is `OUT_OF_PANEL`.
 3. Split the region into **left flank**, **masked SV interval**, **right flank** — the flanks are
    exactly the two ends of the extracted region, no widening. Count informative panel sites per
    flank (sites where the sample's two panel haplotypes differ). Below `--min-markers` in either
@@ -136,8 +187,9 @@ margin flank_agree n_markers_left n_markers_right sv_allele_on_panel_hap note
 
 `<out>.summary.json` holds `n_rows`, `counts_by_status`, the distribution of `id_total_best`
 (`n, min, q05, median, mean, max`), `per_locus_failure_counts` (non-`ASSIGNED` rows per locus) and
-the scoring arguments. Both files are byte-identical between two runs on the same input: no
-timestamps, fixed float precision, manifest row order.
+the scoring arguments, including `args.panel_mode` (`panel` or `panel-fasta`). Both files are
+byte-identical between two runs on the same input: no timestamps, fixed float precision, manifest
+row order.
 
 ## Worked example
 
@@ -164,8 +216,8 @@ so nothing is scored.
 
 ## Validation
 
-`pytest` (63 tests, ~2 min, no network; needs `bcftools` on `PATH`) covers SPEC section 7 items 1-4
-and 6. All accuracy numbers below are measured on a synthetic panel at **realistic 1000G/HPRC
+`pytest` (86 tests, ~2 min, no network; needs `bcftools` on `PATH` for the VCF-mode tests) covers
+SPEC section 7 items 1-4, 6 and 7. All accuracy numbers below are measured on a synthetic panel at **realistic 1000G/HPRC
 density** — a panel variant every ~400 bp with 60% of them heterozygous per individual, i.e. ~1.5
 informative sites per kb and ~0.11% sequence divergence between individuals — using 20 kb flanks
 (the CLI default), which carry ~29 informative sites each. A denser panel still exists for fast
@@ -228,10 +280,17 @@ unrelated random sequences return `NO_MATCH`. On the *realistic* panel the same 
 keeps identity 0.9983-0.9987, i.e. above `--identity`: the test asserts that, because it is the
 truth — at human divergence a wrong sample label is invisible to flank identity (see limits).
 
-SPEC section 7.5 (real-data smoke on >= 3 loci with the HPRC panel VCF) is **not** part of the
-suite: it needs a phased HPRC panel VCF next to a matching reference, which the tests cannot ship.
-No code change is needed for it — point `--panel` and `--ref` at the panel and run, then look at
-`counts_by_status` in the summary.
+**Panel-mode equivalence** (`tests/test_panel_fasta.py`, SPEC 7.7): the same simulated calls are run
+through `--panel` (phased VCF + `bcftools consensus`) and through `--panel-fasta` (those same
+haplotypes written as FASTAs, one per haplotype over the locus region). The `.tsv` outputs are
+byte-identical — statuses, identities, margins and marker counts — and the summaries differ only in
+`args.panel_mode`. The same test module covers the panel-fasta contract errors (missing/unsupported
+columns, duplicate `(sample, hap)` rows, hap outside {1, 2}, multi-record FASTA, a sequence too short
+for the flanks), `OUT_OF_PANEL` for a sample missing from the TSV, the refusal of a manifest that
+frames two locus regions, and a full `--panel-fasta` run with `bcftools` hidden from `PATH`.
+
+SPEC section 7.5 (real-data smoke) is **not** part of the suite: it needs a real panel and reference,
+which the tests cannot ship. It is run and reported below for the HPRC v2.1 GRCh38 graph.
 
 ```sh
 .venv/bin/python -m pytest -q                              # whole suite (~2 min)

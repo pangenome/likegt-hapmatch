@@ -132,18 +132,23 @@ def run_manifest(
     calls: dict[str, SimulatedCall],
     *,
     grid: LocusGrid,
+    panel_fasta: Path | None = None,
     identity: float = 0.98,
     margin_min: float = 0.002,
     min_markers: int = 10,
     include_sv_in_score: bool = False,
 ) -> list[ResultRow]:
-    """Write a manifest for `calls` and run the pipeline over it."""
+    """Write a manifest for `calls` and run the pipeline over it.
+
+    Without `panel_fasta` the run uses the VCF panel mode; with it, the panel-fasta mode.
+    """
     tmp_path.mkdir(parents=True, exist_ok=True)
     manifest = write_manifest(tmp_path / "calls.tsv", list(calls.values()))
     return run(
         RunConfig(
             calls=manifest,
-            panel=panel.vcf,
+            panel=None if panel_fasta is not None else panel.vcf,
+            panel_fasta=panel_fasta,
             reference=panel.reference,
             out=tmp_path / "out",
             margin=grid.margin,
