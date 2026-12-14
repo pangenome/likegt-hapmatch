@@ -48,8 +48,14 @@ because real assemblies carry far more heterozygous sites than a sparse VCF pane
 
 ## Still missing for validating Laura's calls specifically
 
-Her pipeline emits *matches to named HPRC haplotypes* (`HG00350#2#CM094491.1:48438054-48839475`)
-with a cosine and a graph QV, not assembled contigs. To check her assignments against this
-route we need either her raw call sequences or her raw alignments. Absent those, the honest
-statement is: the method reproduces its own answer on real assemblies at 18/18, and the
-independent comparison against her cosine-based match remains to be done.
+Her output names (`HG00350#2#CM094491.1:48438054-48839475`) **are contig intervals**, and the
+AGC stores contigs haplotype-prefixed, so her call sequences are directly retrievable with one
+command and no coordinate conversion:
+
+```bash
+agc getctg ~/hprcv2/HPRC_r2_assemblies_0.6.1.agc "HG00350#2#CM094491.1:48438054-48839475" -o call.fa
+# 2.5 s, 401,422 bp for a 401,421 bp interval
+```
+
+That removes the last blocker on validating her assignments against this route: her names are
+already the keys.
