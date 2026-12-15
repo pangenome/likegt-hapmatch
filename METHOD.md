@@ -39,8 +39,24 @@ agc getctg ~/hprcv2/HPRC_r2_assemblies_0.6.1.agc \
     "HG00350#2#CM094491.1:48438054-48839475" -o call_hap.fa
 ```
 
-Measured: **2.5 s per interval**, 401,422 bp returned for a 401,421 bp request (one base of
-inclusive/exclusive slack). `agc` v3.2.1, archive v0.6.1 (3.1 GB, 466 haplotype samples).
+**Pass many intervals per invocation — this is the whole cost model.** `agc getctg` accepts a
+list of `contig@sample:from-to` specs and opens the archive once. Measured on real intervals
+from the call table (v3.2.1, archive v0.6.1, 3.1 GB):
+
+| contigs per call | wall time | per contig |
+|---|---|---|
+| 1 | 2.38 s | 2.38 s |
+| 10 | 2.98 s | 0.30 s |
+| 100 | 8.90 s | **0.089 s** |
+| 200 | 15.98 s | **0.080 s** |
+
+So a single-interval invocation measures ~2.4 s and that figure is almost entirely archive
+open + index load, **not** sequence retrieval — do not plan from it. At ~0.08 s per interval,
+200,000 intervals is ~4.5 h serially and a few minutes across workers. Slicing is exact:
+401,422 bp returned for a 401,421 bp request (one base of inclusive/exclusive slack).
+
+Watch the output volume, not the time: her intervals average ~400 kb, so a full pass over
+200,000 intervals is ~160 Gbp of FASTA (~100 GB). Extract the intervals you actually need.
 
 Verify the archive's naming once before batch use:
 
